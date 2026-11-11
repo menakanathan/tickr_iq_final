@@ -15,6 +15,7 @@ import '../../features/search/views/stock_search_view.dart';
 import '../../features/settings/views/settings_tax_profile_view.dart';
 import '../../features/tax_preview/views/sell_tax_preview_view.dart';
 import '../../features/scanner/views/smart_scanner_view.dart';
+import '../../features/splash/views/animated_splash_view.dart';
 import 'main_scaffold_shell.dart';
 
 class AppRouter {
@@ -42,6 +43,10 @@ class AppRouter {
       },
       routes: [
         // Auth Sub-routes
+        GoRoute(
+          path: '/',
+          builder: (context, state) => const AnimatedSplashView(),
+        ),
         GoRoute(
           path: '/auth/login',
           builder: (context, state) => const LoginView(),

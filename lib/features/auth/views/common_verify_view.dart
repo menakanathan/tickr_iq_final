@@ -12,7 +12,27 @@ class CommonVerifyView extends StatefulWidget {
 }
 
 class _CommonVerifyViewState extends State<CommonVerifyView> {
-  final _codeController = TextEditingController();
+  final TextEditingController _codeController = TextEditingController();
+
+  @override
+  void dispose() {
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  void _submitCode() {
+    final code = _codeController.text.trim();
+    if (code.length == 6) {
+      context.read<AuthBloc>().add(AuthVerifyCodeSubmitted(code));
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter the complete 6-digit code.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -20,9 +40,7 @@ class _CommonVerifyViewState extends State<CommonVerifyView> {
 
     return AuthScaffold(
       actionLabel: 'Continue',
-      onAction: () {
-        context.read<AuthBloc>().add(AuthVerifyCodeSubmitted(_codeController.text.trim()));
-      },
+      onAction: _submitCode, // Triggered when tapping the bottom "Continue" button
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -37,13 +55,19 @@ class _CommonVerifyViewState extends State<CommonVerifyView> {
             style: const TextStyle(fontSize: 13, color: Colors.black54),
           ),
           const SizedBox(height: 24),
-          const Text('Enter Code', style: TextStyle(fontSize: 13, color: Colors.black87)),
+          const Text(
+            'Enter Code',
+            style: TextStyle(fontSize: 13, color: Colors.black87),
+          ),
           const SizedBox(height: 6),
           TextField(
             controller: _codeController,
             keyboardType: TextInputType.number,
             maxLength: 6,
+            autofocus: true,
+            onSubmitted: (_) => _submitCode(), // Triggered when tapping "Done" on the keyboard
             decoration: InputDecoration(
+              hintText: 'e.g. 123456',
               counterText: '',
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
@@ -58,17 +82,27 @@ class _CommonVerifyViewState extends State<CommonVerifyView> {
           const SizedBox(height: 12),
           Row(
             children: [
-              const Text("Didn't receive a code? ", style: TextStyle(fontSize: 12, color: Colors.black54)),
+              const Text(
+                "Didn't receive a code? ",
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
               GestureDetector(
                 onTap: () {
                   context.read<AuthBloc>().add(AuthResendCodeRequested());
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Verification code resent!')),
+                    const SnackBar(
+                      content: Text('A new 6-digit code has been generated. Check your console.'),
+                      backgroundColor: AuthScaffold.brandGreen,
+                    ),
                   );
                 },
                 child: const Text(
                   'Resend code',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black87),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AuthScaffold.brandGreen,
+                  ),
                 ),
               ),
             ],

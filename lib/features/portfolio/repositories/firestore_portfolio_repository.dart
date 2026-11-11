@@ -100,7 +100,7 @@ class FirestorePortfolioRepository implements PortfolioRepository {
     return addHoldingLot(userId, ticker, lot);
   }
 
-  @override
+@override
   Future<void> addHoldingLot(String userId, String ticker, HoldingLot lot) async {
     final holdingRef = _holdingsCol(userId).doc(ticker);
     final lotRef = holdingRef.collection('lots').doc();
@@ -114,9 +114,11 @@ class FirestorePortfolioRepository implements PortfolioRepository {
     final double lotShares = (dynamicLot.shares ?? 0.0).toDouble();
 
     await _firestore.runTransaction((transaction) async {
-      transaction.set(lotRef, lot.toFirestore());
-
+      // 1. ALL READS MUST COME FIRST:
       final holdingSnapshot = await transaction.get(holdingRef);
+
+      // 2. NOW EXECUTE ALL WRITES:
+      transaction.set(lotRef, lot.toFirestore());
 
       if (holdingSnapshot.exists && holdingSnapshot.data() != null) {
         final rawData = Map<String, dynamic>.from(holdingSnapshot.data() as Map);
@@ -132,12 +134,16 @@ class FirestorePortfolioRepository implements PortfolioRepository {
         transaction.update(holdingRef, {
           'shares': updatedShares,
           'avgBuyPrice': updatedAvgCost,
+          'currentPrice': lotPrice > 0 ? lotPrice : currentHolding.currentPrice,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       } else {
         DateTime lotDate;
         try {
-          lotDate = dynamicLot.purchaseDate ?? dynamicLot.date ?? DateTime.now();
+          lotDate = dynamicLot.buyDate ??
+              dynamicLot.purchaseDate ??
+              dynamicLot.date ??
+              DateTime.now();
         } catch (_) {
           lotDate = DateTime.now();
         }

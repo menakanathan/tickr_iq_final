@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import '../models/scanned_stock_detail.dart';
 import '../services/stock_market_service.dart';
+import 'package:go_router/go_router.dart';
 
 class TickerDetailSheet extends StatelessWidget {
   final ScannedStockDetail stock;
@@ -173,6 +174,7 @@ class TickerDetailSheet extends StatelessWidget {
               onPressed: () {
                 onAddToPortfolio?.call(stock);
                 Navigator.of(context).pop();
+                context.go('/portfolio');
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text('${stock.symbol} added to portfolio!'),

@@ -7,7 +7,20 @@ abstract class AuthEvent extends Equatable {
 }
 
 /// Restored legacy events
-class CompleteAuthSession extends AuthEvent {}
+//class CompleteAuthSession extends AuthEvent {}
+
+class LoginRequested extends AuthEvent {
+  final String usernameOrEmail;
+  final String password;
+
+  const LoginRequested({
+    required this.usernameOrEmail,
+    required this.password,
+  });
+
+  @override
+  List<Object?> get props => [usernameOrEmail, password];
+}
 
 class LogoutRequested extends AuthEvent {}
 

@@ -1,6 +1,10 @@
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import '../../portfolio/bloc/portfolio_bloc.dart';
+import '../../portfolio/bloc/portfolio_event.dart';
+import '../../portfolio/models/holding_lot.dart';
 import '../services/stock_market_service.dart';
 import '../services/ticker_detection_service.dart';
 import '../widgets/ticker_detail_sheet.dart';
@@ -20,7 +24,6 @@ class _SmartScannerViewState extends State<SmartScannerView> {
 
   bool _isProcessing = false;
   List<String> _detectedTickers = [];
-  bool _torchOn = false;
 
   @override
   void initState() {
@@ -32,8 +35,13 @@ class _SmartScannerViewState extends State<SmartScannerView> {
     final cameras = await availableCameras();
     if (cameras.isEmpty) return;
 
+    final camera = cameras.firstWhere(
+      (c) => c.lensDirection == CameraLensDirection.back,
+      orElse: () => cameras.first,
+    );
+
     _cameraController = CameraController(
-      cameras.first,
+      camera,
       ResolutionPreset.high,
       enableAudio: false,
       imageFormatGroup: ImageFormatGroup.nv21,
@@ -42,12 +50,30 @@ class _SmartScannerViewState extends State<SmartScannerView> {
     await _cameraController!.initialize();
     if (!mounted) return;
 
-    _cameraController!.startImageStream(_processCameraFrame);
+    _startStream();
     setState(() {});
   }
 
+  void _startStream() {
+    if (_cameraController != null &&
+        _cameraController!.value.isInitialized &&
+        !_cameraController!.value.isStreamingImages) {
+      _cameraController!.startImageStream(_processCameraFrame);
+    }
+  }
+
+  Future<void> _stopStream() async {
+    if (_cameraController != null &&
+        _cameraController!.value.isInitialized &&
+        _cameraController!.value.isStreamingImages) {
+      try {
+        await _cameraController!.stopImageStream();
+      } catch (_) {}
+    }
+  }
+
   void _processCameraFrame(CameraImage image) async {
-    if (_isProcessing) return;
+    if (_isProcessing || !mounted || image.planes.isEmpty) return;
     _isProcessing = true;
 
     try {
@@ -70,6 +96,7 @@ class _SmartScannerViewState extends State<SmartScannerView> {
   }
 
   InputImage? _buildInputImage(CameraImage image) {
+    if (_cameraController == null || image.planes.isEmpty) return null;
     final camera = _cameraController!.description;
     final sensorOrientation = camera.sensorOrientation;
     final rotation = InputImageRotationValue.fromRawValue(sensorOrientation) ?? InputImageRotation.rotation0deg;
@@ -88,34 +115,102 @@ class _SmartScannerViewState extends State<SmartScannerView> {
   }
 
   Future<void> _onTickerSelected(String ticker) async {
-    _isProcessing = true;
+    // 1. Pause video stream immediately to free camera buffers
+    await _stopStream();
+    if(!mounted) return;
+
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator(color: Color(0xFF14532D))),
     );
 
-    final details = await _marketService.getStockDetails(ticker);
+    final details = await _marketService.getStockDetails(ticker.toUpperCase().trim());
     if (!mounted) return;
     Navigator.of(context).pop();
 
+    // 2. Lookup existing holding in portfolio
+    if (!mounted) return;
+    final portfolioState = context.read<PortfolioBloc>().state;
+    final dynamic existingHolding = portfolioState.holdings
+        .where((h) => h.ticker.toUpperCase() == details.symbol.toUpperCase())
+        .firstOrNull;
+
+    // 3. Open bottom sheet
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => TickerDetailSheet(
         stock: details,
+        ownedShares: (existingHolding != null) ? existingHolding.totalShares as double? : null,
+        avgCostBasis: (existingHolding != null && existingHolding.totalShares > 0)
+            ? (existingHolding.totalCost / existingHolding.totalShares) as double?
+            : null,
         onAddToPortfolio: (stock) {
-          // Connect to your portfolio BLoC event here
+          // Write lot to PortfolioBloc -> writes to Firestore & updates dashboard
+          context.read<PortfolioBloc>().add(
+                AddHoldingLotRequested(
+                  ticker: stock.symbol.toUpperCase(),
+                  lot: HoldingLot(
+                    lotId: 'lot_${DateTime.now().millisecondsSinceEpoch}',
+                    shares: 10.0,
+                    buyPrice: stock.currentPrice,
+                    buyDate: DateTime.now(),
+                  ),
+                ),
+              );
         },
       ),
     );
 
-    _isProcessing = false;
+    // 4. Resume camera stream if user dismissed sheet without adding/leaving
+    if (mounted) {
+      _startStream();
+    }
+  }
+
+  void _showManualInputDialog() async {
+    await _stopStream();
+    if (!mounted) return;
+
+    final controller = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Enter Ticker Symbol'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(hintText: 'e.g. AAPL, NVDA, TSLA'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _startStream();
+            },
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF14532D)),
+            onPressed: () {
+              final text = controller.text.trim();
+              Navigator.pop(ctx);
+              if (text.isNotEmpty) _onTickerSelected(text);
+            },
+            child: const Text('Inspect Stock', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   void dispose() {
+    _isProcessing = true;
+    _stopStream();
     _cameraController?.dispose();
     _textRecognizer.close();
     super.dispose();
@@ -140,7 +235,7 @@ class _SmartScannerViewState extends State<SmartScannerView> {
           // Viewfinder box
           Container(
             decoration: BoxDecoration(
-              border: Border.all(color: Colors.white24, width: 2),
+              border: Border.all(color: Colors.white30, width: 2),
               borderRadius: BorderRadius.circular(16),
             ),
             margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 140),
@@ -164,11 +259,8 @@ class _SmartScannerViewState extends State<SmartScannerView> {
                       style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                     ),
                     IconButton(
-                      icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off, color: Colors.white),
-                      onPressed: () {
-                        setState(() => _torchOn = !_torchOn);
-                        _cameraController!.setFlashMode(_torchOn ? FlashMode.torch : FlashMode.off);
-                      },
+                      icon: const Icon(Icons.keyboard, color: Colors.white),
+                      onPressed: _showManualInputDialog,
                     ),
                   ],
                 ),
@@ -176,9 +268,9 @@ class _SmartScannerViewState extends State<SmartScannerView> {
             ),
           ),
 
-          // Recognized chips overlay
+          // Bottom Controls & Ticker Chips
           Positioned(
-            bottom: 32,
+            bottom: 28,
             left: 16,
             right: 16,
             child: Column(
@@ -189,9 +281,9 @@ class _SmartScannerViewState extends State<SmartScannerView> {
                     'Tap a recognized symbol to inspect:',
                     style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   Wrap(
-                    spacing: 10,
+                    spacing: 8,
                     runSpacing: 8,
                     alignment: WrapAlignment.center,
                     children: _detectedTickers.map((ticker) {
@@ -215,6 +307,32 @@ class _SmartScannerViewState extends State<SmartScannerView> {
                       'Align ticker from screen, paper, or statement',
                       style: TextStyle(color: Colors.white70, fontSize: 12),
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  // Emulator Quick-Test Chips
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text('Quick Test: ', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      for (final sym in ['NVDA', 'AAPL', 'TSLA'])
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: ActionChip(
+                            backgroundColor: const Color(0xFF14532D),
+                            label: Text(
+                              sym,
+                              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                            ),
+                            onPressed: () => _onTickerSelected(sym),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    icon: const Icon(Icons.edit, color: Colors.white70, size: 14),
+                    label: const Text('Enter Symbol Manually', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                    onPressed: _showManualInputDialog,
                   ),
                 ],
               ],

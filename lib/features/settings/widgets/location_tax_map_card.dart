@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import '../../../core/services/location_service.dart';
+import '../../../core/services/location_tax_service.dart';
 
 class LocationTaxMapCard extends StatefulWidget {
   final void Function(UserLocationData location)? onLocationUpdated;
@@ -12,7 +12,6 @@ class LocationTaxMapCard extends StatefulWidget {
 }
 
 class _LocationTaxMapCardState extends State<LocationTaxMapCard> {
-  final LocationService _locationService = LocationService();
   GoogleMapController? _mapController;
 
   bool _isLoading = false;
@@ -28,7 +27,7 @@ class _LocationTaxMapCardState extends State<LocationTaxMapCard> {
   Future<void> _detectLocation() async {
     setState(() => _isLoading = true);
     try {
-      final loc = await _locationService.getCurrentTaxLocation();
+      final loc = await LocationTaxService.getCurrentTaxLocation();
       final target = LatLng(loc.latitude, loc.longitude);
 
       setState(() {

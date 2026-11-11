@@ -11,6 +11,7 @@ import '../bloc/settings_state.dart';
 import '../models/tax_profile.dart';
 import '../../../core/services/location_tax_service.dart';
 import '../../tax_preview/data/state_tax_rates.dart';
+import '../widgets/animated_subscription_card.dart';
 
 class SettingsTaxProfileView extends StatefulWidget {
   const SettingsTaxProfileView({super.key});
@@ -70,7 +71,13 @@ class _SettingsTaxProfileViewState extends State<SettingsTaxProfileView> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-          onPressed: () => context.pop(),
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/portfolio'); // Safe fallback to portfolio holdings
+            }
+          },
         ),
         title: const Text('Settings',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
@@ -340,9 +347,15 @@ class _SettingsTaxProfileViewState extends State<SettingsTaxProfileView> {
               ),
 
               const SizedBox(height: 18),
-
+              // Animated Subscription Card
+              AnimatedSubscriptionCard(
+                currentPlan: profile.subscriptionPlan,
+                onPlanSelected: (plan) {
+                  context.read<SettingsBloc>().add(SelectSubscriptionPlan(plan));
+                },
+              ), 
               // Bottom Card: Subscription Tiers
-              Container(
+              /*Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
@@ -443,7 +456,7 @@ class _SettingsTaxProfileViewState extends State<SettingsTaxProfileView> {
                   ],
                 ),
               ),
-
+              */
               const SizedBox(height: 24),
 
               // Apply Button

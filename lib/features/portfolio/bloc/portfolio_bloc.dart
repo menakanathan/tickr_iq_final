@@ -6,19 +6,22 @@ import 'portfolio_event.dart';
 import 'portfolio_state.dart';
 
 class PortfolioBloc extends Bloc<PortfolioEvent, PortfolioState> {
-  final PortfolioRepository _repository;
-  final String _userId;
+  final PortfolioRepository repository;
+  final String userId;
   StreamSubscription<List<Holding>>? _holdingsSub;
 
   PortfolioBloc({
-    required this._repository,
-    required this._userId,
+    required this.repository,
+    required this.userId,
   }) : super(const PortfolioLoading()) {
     on<PortfolioSubscriptionRequested>(_onSubscriptionRequested);
     on<LoadPortfolioHoldings>(_onLoadPortfolioHoldings);
     on<ChangeTimeframeInterval>(_onChangeTimeframeInterval);
     on<HoldingsUpdated>(_onHoldingsUpdated);
     on<AddHoldingLotRequested>(_onAddLotRequested);
+
+    // Auto-subscribe to Firestore holdings updates
+    add(const PortfolioSubscriptionRequested());
   }
 
   Future<void> _onSubscriptionRequested(
@@ -26,7 +29,7 @@ class PortfolioBloc extends Bloc<PortfolioEvent, PortfolioState> {
     Emitter<PortfolioState> emit,
   ) async {
     await _holdingsSub?.cancel();
-    _holdingsSub = _repository.streamHoldings(_userId).listen(
+    _holdingsSub = repository.streamHoldings(userId).listen(
       (holdings) => add(HoldingsUpdated(holdings)),
       onError: (error) => emit(PortfolioError(error.toString())),
     );
@@ -63,7 +66,7 @@ class PortfolioBloc extends Bloc<PortfolioEvent, PortfolioState> {
     AddHoldingLotRequested event,
     Emitter<PortfolioState> emit,
   ) async {
-    await _repository.addLot(_userId, event.ticker, event.lot);
+    await repository.addLot(userId, event.ticker, event.lot);
   }
 
   @override
