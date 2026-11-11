@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/alerts/views/alerts_view.dart';
+import '../../features/portfolio/models/holding.dart';
 import '../../features/auth/bloc/auth_bloc.dart';
 import '../../features/auth/bloc/auth_state.dart';
 import '../../features/auth/views/login_view.dart';
@@ -72,7 +73,24 @@ class AppRouter {
                       parentNavigatorKey: rootNavigatorKey,
                       path: 'ticker/:symbol',
                       builder: (context, state) {
-                        final position = state.extra as Position?;
+                        Position? position;
+
+                          if (state.extra is Position) {
+                                position = state.extra as Position;
+                              } else if (state.extra is Holding) {
+                                final h = state.extra as Holding;
+                                final symbol = state.pathParameters['symbol'] ?? h.ticker;
+
+                                position = Position(
+                                  ticker: symbol,
+                                  companyName: symbol, // Fallback since Holding does not store companyName
+                                  shares: h.shares,
+                                  currentPrice: h.currentPrice,
+                                  dailyChangePercent: 0.0,
+                                  totalReturn: h.totalReturn,
+                                  acquisitionDate: h.purchaseDate,
+                                );
+                        }
                         return TickerDetailView(position: position);
                       },
                       routes: [

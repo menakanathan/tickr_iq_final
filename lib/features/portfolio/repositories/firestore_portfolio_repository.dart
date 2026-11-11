@@ -1,0 +1,156 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import '../models/holding.dart';
+import '../models/holding_lot.dart';
+import '../models/tax_profile.dart';
+
+abstract class PortfolioRepository {
+  Stream<List<Holding>> streamHoldings(String userId);
+  Future<Holding?> getHolding(String userId, String ticker);
+  Future<void> saveHolding(String userId, Holding holding);
+  Future<void> deleteHolding(String userId, String ticker);
+
+  Stream<List<HoldingLot>> streamHoldingLots(String userId, String ticker);
+  Future<void> addLot(String userId, String ticker, HoldingLot lot);
+  Future<void> addHoldingLot(String userId, String ticker, HoldingLot lot);
+
+  Stream<TaxProfile?> streamTaxProfile(String userId);
+  Future<void> saveTaxProfile(String userId, TaxProfile profile);
+}
+
+class FirestorePortfolioRepository implements PortfolioRepository {
+  final FirebaseFirestore _firestore;
+
+  FirestorePortfolioRepository({FirebaseFirestore? firestore})
+      : _firestore = firestore ?? FirebaseFirestore.instance;
+
+  CollectionReference _holdingsCol(String userId) {
+    return _firestore.collection('users').doc(userId).collection('holdings');
+  }
+
+  DocumentReference _taxProfileDoc(String userId) {
+    return _firestore
+        .collection('users')
+        .doc(userId)
+        .collection('settings')
+        .doc('tax_profile');
+  }
+
+  @override
+  Stream<List<Holding>> streamHoldings(String userId) {
+    return _holdingsCol(userId).snapshots().map((snapshot) {
+      return snapshot.docs.map((doc) {
+        final data = Map<String, dynamic>.from(doc.data() as Map);
+        return Holding.fromFirestore(data, doc.id);
+      }).toList();
+    });
+  }
+
+  @override
+  Future<Holding?> getHolding(String userId, String ticker) async {
+    final doc = await _holdingsCol(userId).doc(ticker).get();
+    if (!doc.exists || doc.data() == null) return null;
+    final data = Map<String, dynamic>.from(doc.data() as Map);
+    return Holding.fromFirestore(data, doc.id);
+  }
+
+  @override
+  Future<void> saveHolding(String userId, Holding holding) async {
+    await _holdingsCol(userId).doc(holding.ticker).set(
+      holding.toFirestore(),
+      SetOptions(merge: true),
+    );
+  }
+
+  @override
+  Future<void> deleteHolding(String userId, String ticker) async {
+    await _holdingsCol(userId).doc(ticker).delete();
+  }
+
+  @override
+  Stream<TaxProfile?> streamTaxProfile(String userId) {
+    return _taxProfileDoc(userId).snapshots().map((doc) {
+      if (!doc.exists || doc.data() == null) return null;
+      return TaxProfile.fromFirestore(doc);
+    });
+  }
+
+  @override
+  Future<void> saveTaxProfile(String userId, TaxProfile profile) async {
+    await _taxProfileDoc(userId).set(
+      profile.toFirestore(),
+      SetOptions(merge: true),
+    );
+  }
+
+  @override
+  Stream<List<HoldingLot>> streamHoldingLots(String userId, String ticker) {
+    return _holdingsCol(userId)
+        .doc(ticker)
+        .collection('lots')
+        .snapshots()
+        .map((snapshot) {
+      return snapshot.docs.map((doc) {
+        return HoldingLot.fromFirestore(doc);
+      }).toList();
+    });
+  }
+
+  @override
+  Future<void> addLot(String userId, String ticker, HoldingLot lot) {
+    return addHoldingLot(userId, ticker, lot);
+  }
+
+  @override
+  Future<void> addHoldingLot(String userId, String ticker, HoldingLot lot) async {
+    final holdingRef = _holdingsCol(userId).doc(ticker);
+    final lotRef = holdingRef.collection('lots').doc();
+
+    final dynamic dynamicLot = lot;
+    final double lotPrice = (dynamicLot.buyPrice ??
+            dynamicLot.price ??
+            dynamicLot.costBasis ??
+            0.0)
+        .toDouble();
+    final double lotShares = (dynamicLot.shares ?? 0.0).toDouble();
+
+    await _firestore.runTransaction((transaction) async {
+      transaction.set(lotRef, lot.toFirestore());
+
+      final holdingSnapshot = await transaction.get(holdingRef);
+
+      if (holdingSnapshot.exists && holdingSnapshot.data() != null) {
+        final rawData = Map<String, dynamic>.from(holdingSnapshot.data() as Map);
+        final currentHolding = Holding.fromFirestore(rawData, holdingSnapshot.id);
+
+        final updatedShares = currentHolding.totalShares + lotShares;
+        final updatedTotalCost =
+            (currentHolding.totalShares * currentHolding.avgCostBasis) +
+                (lotShares * lotPrice);
+        final updatedAvgCost =
+            updatedShares > 0 ? (updatedTotalCost / updatedShares) : 0.0;
+
+        transaction.update(holdingRef, {
+          'shares': updatedShares,
+          'avgBuyPrice': updatedAvgCost,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } else {
+        DateTime lotDate;
+        try {
+          lotDate = dynamicLot.purchaseDate ?? dynamicLot.date ?? DateTime.now();
+        } catch (_) {
+          lotDate = DateTime.now();
+        }
+
+        final newHolding = Holding(
+          ticker: ticker,
+          shares: lotShares,
+          avgBuyPrice: lotPrice,
+          currentPrice: lotPrice,
+          purchaseDate: lotDate,
+        );
+        transaction.set(holdingRef, newHolding.toFirestore());
+      }
+    });
+  }
+}

@@ -1,56 +1,84 @@
 import 'package:equatable/equatable.dart';
 import 'package:fl_chart/fl_chart.dart';
-import '../models/position.dart';
+import '../models/holding.dart';
 
-enum PortfolioStatus { initial, loading, loaded, error }
-
-class PortfolioState extends Equatable {
-  final PortfolioStatus status;
-  final double totalBalance;
-  final double todayChange;
-  final double todayChangePercent;
+abstract class PortfolioState extends Equatable {
+  final List<Holding> holdings;
   final String selectedInterval;
-  final List<Position> positions;
-  final List<FlSpot> chartPoints;
 
   const PortfolioState({
-    this.status = PortfolioStatus.initial,
-    this.totalBalance = 10458.75,
-    this.todayChange = 234.65,
-    this.todayChangePercent = 0.20,
+    this.holdings = const [],
     this.selectedInterval = '1D',
-    this.positions = const [],
-    this.chartPoints = const [],
   });
 
-  PortfolioState copyWith({
-    PortfolioStatus? status,
-    double? totalBalance,
-    double? todayChange,
-    double? todayChangePercent,
-    String? selectedInterval,
-    List<Position>? positions,
-    List<FlSpot>? chartPoints,
-  }) {
-    return PortfolioState(
-      status: status ?? this.status,
-      totalBalance: totalBalance ?? this.totalBalance,
-      todayChange: todayChange ?? this.todayChange,
-      todayChangePercent: todayChangePercent ?? this.todayChangePercent,
-      selectedInterval: selectedInterval ?? this.selectedInterval,
-      positions: positions ?? this.positions,
-      chartPoints: chartPoints ?? this.chartPoints,
-    );
+  // Alias for views referencing 'positions'
+  List<Holding> get positions => holdings;
+
+  double get totalPortfolioValue =>
+      holdings.fold(0.0, (sum, item) => sum + item.totalCurrentValue);
+
+  // Alias for views referencing 'totalBalance'
+  double get totalBalance => totalPortfolioValue;
+
+  double get totalCost =>
+      holdings.fold(0.0, (sum, item) => sum + item.totalCost);
+
+  double get todayChange => totalPortfolioValue - totalCost;
+
+  double get todayChangePercent {
+    if (totalCost == 0.0) return 0.0;
+    return (todayChange / totalCost) * 100;
+  }
+
+  // Pre-calculated chart points so fl_chart always receives valid coordinates
+  List<FlSpot> get chartPoints {
+    if (holdings.isEmpty) {
+      return const [
+        FlSpot(0, 100),
+        FlSpot(1, 100),
+      ];
+    }
+    final base = totalCost > 0 ? totalCost : 100.0;
+    final curr = totalPortfolioValue > 0 ? totalPortfolioValue : 100.0;
+    return [
+      FlSpot(0, base * 0.98),
+      FlSpot(1, base * 0.99),
+      FlSpot(2, base),
+      FlSpot(3, (base + curr) / 2),
+      FlSpot(4, curr),
+    ];
   }
 
   @override
-  List<Object?> get props => [
-        status,
-        totalBalance,
-        todayChange,
-        todayChangePercent,
-        selectedInterval,
-        positions,
-        chartPoints,
-      ];
+  List<Object?> get props => [holdings, selectedInterval];
+}
+
+class PortfolioLoading extends PortfolioState {
+  const PortfolioLoading({super.holdings, super.selectedInterval});
+}
+
+class PortfolioLoaded extends PortfolioState {
+  const PortfolioLoaded({
+    required super.holdings,
+    super.selectedInterval = '1D',
+  });
+
+  PortfolioLoaded copyWith({
+    List<Holding>? holdings,
+    String? selectedInterval,
+  }) {
+    return PortfolioLoaded(
+      holdings: holdings ?? this.holdings,
+      selectedInterval: selectedInterval ?? this.selectedInterval,
+    );
+  }
+}
+
+class PortfolioError extends PortfolioState {
+  final String message;
+
+  const PortfolioError(this.message, {super.holdings, super.selectedInterval});
+
+  @override
+  List<Object?> get props => [message, holdings, selectedInterval];
 }

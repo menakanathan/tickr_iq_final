@@ -1,3 +1,69 @@
+/*
+// lib/core/router/main_scaffold_shell.dart
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+class MainScaffoldShell extends StatelessWidget {
+  final StatefulNavigationShell navigationShell;
+
+  const MainScaffoldShell({
+    super.key,
+    required this.navigationShell,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // Only allow popping the app if we're on the primary Portfolio tab (branch 0)
+    final isRootTab = navigationShell.currentIndex == 0;
+
+    return PopScope(
+      canPop: isRootTab,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+
+        // If the user presses back from Search, Alerts, or Settings, return to Portfolio
+        if (navigationShell.currentIndex != 0) {
+          navigationShell.goBranch(0);
+        }
+      },
+      child: Scaffold(
+        body: navigationShell,
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: navigationShell.currentIndex,
+          onDestinationSelected: (index) {
+            navigationShell.goBranch(
+              index,
+              initialLocation: index == navigationShell.currentIndex,
+            );
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.pie_chart_outline),
+              selectedIcon: Icon(Icons.pie_chart),
+              label: 'Portfolio',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.search),
+              label: 'Search',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.notifications_outlined),
+              selectedIcon: Icon(Icons.notifications),
+              label: 'Alerts',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: 'Settings',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+*/
+
 // lib/core/router/main_scaffold_shell.dart
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';

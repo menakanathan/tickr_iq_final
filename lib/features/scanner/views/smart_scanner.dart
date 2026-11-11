@@ -1,15 +1,12 @@
-// lib/features/scanner/views/smart_scanner_view.dart
-import 'dart:io';
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
-import '../../../core/theme/tickriq_colors.dart';
 import '../../portfolio/bloc/portfolio_bloc.dart';
-import '../../portfolio/models/position.dart';
+import '../../portfolio/models/holding.dart';
 
 class SmartScannerView extends StatefulWidget {
   const SmartScannerView({super.key});
@@ -18,25 +15,20 @@ class SmartScannerView extends StatefulWidget {
   State<SmartScannerView> createState() => _SmartScannerViewState();
 }
 
-class _SmartScannerViewState extends State<SmartScannerView> {
+class _SmartScannerViewState extends State<SmartScannerView> with WidgetsBindingObserver {
   CameraController? _cameraController;
-  late final TextRecognizer _textRecognizer;
-  bool _isProcessing = false;
-  bool _isCameraReady = false;
+  final TextRecognizer _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+  bool _isProcessingFrame = false;
+  bool _isCameraInitialized = false;
+  String? _lastScannedSymbol;
 
-  // Track discovered tickers in real time
-  final Set<String> _detectedTickers = {};
-  Position? _matchedPosition;
-
-  // Catalog of tradable equities (can be backed by an external API or repository)
-  final Set<String> _validTickerSymbols = {
-    'TSLA', 'AAPL', 'NVDA', 'MU', 'TSM', 'INTC', 'MSFT', 'INFY', 'AMZN', 'GOOGL', 'META'
-  };
+  // Regex targeting 1 to 5 uppercase alphanumeric stock ticker symbols
+  final RegExp _tickerPattern = RegExp(r'\b[A-Z]{1,5}\b');
 
   @override
   void initState() {
     super.initState();
-    _textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    WidgetsBinding.instance.addObserver(this);
     _initializeCamera();
   }
 
@@ -50,117 +42,181 @@ class _SmartScannerViewState extends State<SmartScannerView> {
         orElse: () => cameras.first,
       );
 
-      _cameraController = CameraController(
+      final controller = CameraController(
         backCamera,
         ResolutionPreset.medium,
         enableAudio: false,
-        imageFormatGroup: Platform.isAndroid
-            ? ImageFormatGroup.nv21
-            : ImageFormatGroup.bgra8888,
+        imageFormatGroup: ImageFormatGroup.yuv420,
       );
 
-      await _cameraController!.initialize();
+      _cameraController = controller;
+      await controller.initialize();
+
       if (!mounted) return;
 
-      setState(() => _isCameraReady = true);
-      _cameraController!.startImageStream(_processCameraFrame);
+      await controller.startImageStream(_processCameraImage);
+      setState(() {
+        _isCameraInitialized = true;
+      });
     } catch (e) {
       debugPrint('Camera initialization error: $e');
     }
   }
 
-  void _processCameraFrame(CameraImage image) async {
-    if (_isProcessing) return;
-    _isProcessing = true;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final CameraController? controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) return;
+
+    if (state == AppLifecycleState.inactive) {
+      controller.dispose();
+    } else if (state == AppLifecycleState.resumed) {
+      _initializeCamera();
+    }
+  }
+
+  Future<void> _processCameraImage(CameraImage image) async {
+    if (_isProcessingFrame || !mounted) return;
+    _isProcessingFrame = true;
 
     try {
-      final inputImage = _convertCameraImageToInputImage(image);
-      if (inputImage == null) {
-        _isProcessing = false;
-        return;
+      final WriteBuffer allBytes = WriteBuffer();
+      for (final Plane plane in image.planes) {
+        allBytes.putUint8List(plane.bytes);
       }
+      final bytes = allBytes.done().buffer.asUint8List();
 
-      final recognizedText = await _textRecognizer.processImage(inputImage);
-      _extractTickerSymbols(recognizedText.text);
+      final inputImage = InputImage.fromBytes(
+        bytes: bytes,
+        metadata: InputImageMetadata(
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          rotation: InputImageRotation.rotation90deg,
+          format: InputImageFormat.yuv420,
+          bytesPerRow: image.planes[0].bytesPerRow,
+        ),
+      );
+
+      final RecognizedText recognizedText = await _textRecognizer.processImage(inputImage);
+
+      for (final TextBlock block in recognizedText.blocks) {
+        for (final TextLine line in block.lines) {
+          final match = _tickerPattern.firstMatch(line.text);
+          if (match != null) {
+            final detectedSymbol = match.group(0)!;
+            if (detectedSymbol != _lastScannedSymbol) {
+              _lastScannedSymbol = detectedSymbol;
+              _handleTickerMatch(detectedSymbol);
+              break;
+            }
+          }
+        }
+      }
     } catch (e) {
-      debugPrint('OCR Frame recognition error: $e');
+      debugPrint('Frame OCR processing error: $e');
     } finally {
-      _isProcessing = false;
+      _isProcessingFrame = false;
     }
   }
 
-  void _extractTickerSymbols(String fullText) {
-    // Matches 1 to 5 capital letters representing ticker patterns
-    final regex = RegExp(r'\b[A-Z]{1,5}\b');
-    final matches = regex.allMatches(fullText).map((m) => m.group(0)!).toSet();
+  void _handleTickerMatch(String scannedSymbol) {
+    if (!mounted) return;
 
-    final validMatches = matches.intersection(_validTickerSymbols);
+    final portfolioState = context.read<PortfolioBloc>().state;
+    final Holding? matchedHolding = portfolioState.holdings.cast<Holding?>().firstWhere(
+      (h) => h?.ticker.toUpperCase() == scannedSymbol.toUpperCase(),
+      orElse: () => null,
+    );
 
-    if (validMatches.isNotEmpty && mounted) {
-      final latest = validMatches.first;
+    final bool isOwned = matchedHolding != null;
 
-      // Check if user owns this stock in their active portfolio
-      final holdings = context.read<PortfolioBloc>().state.positions;
-      final owned = holdings.where((p) => p.ticker == latest);
-
-      setState(() {
-        _detectedTickers.addAll(validMatches);
-        _matchedPosition = owned.isNotEmpty ? owned.first : null;
-      });
-    }
-  }
-
-  InputImage? _convertCameraImageToInputImage(CameraImage image) {
-    final camera = _cameraController!.description;
-    final sensorOrientation = camera.sensorOrientation;
-
-    InputImageRotation? rotation;
-    if (Platform.isIOS) {
-      rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
-    } else if (Platform.isAndroid) {
-      var rotationCompensation = _orientations[
-          _cameraController!.value.deviceOrientation];
-      if (rotationCompensation == null) return null;
-      if (camera.lensDirection == CameraLensDirection.front) {
-        rotationCompensation = (sensorOrientation + rotationCompensation) % 360;
-      } else {
-        rotationCompensation = (sensorOrientation - rotationCompensation + 360) % 360;
-      }
-      rotation = InputImageRotationValue.fromRawValue(rotationCompensation);
-    }
-    if (rotation == null) return null;
-
-    final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null) return null;
-
-    // Concatenate buffer planes
-    final allBytes = WriteBuffer();
-    for (final Plane plane in image.planes) {
-      allBytes.putUint8List(plane.bytes);
-    }
-    final bytes = allBytes.done().buffer.asUint8List();
-
-    return InputImage.fromBytes(
-      bytes: bytes,
-      metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
-        format: format,
-        bytesPerRow: image.planes[0].bytesPerRow,
-      ),
+    _showTickerBottomSheet(
+      scannedTicker: scannedSymbol,
+      matchedHolding: matchedHolding,
+      isOwned: isOwned,
     );
   }
 
-  static final Map<DeviceOrientation, int> _orientations = {
-    DeviceOrientation.portraitUp: 0,
-    DeviceOrientation.landscapeLeft: 90,
-    DeviceOrientation.portraitDown: 180,
-    DeviceOrientation.landscapeRight: 270,
-  };
+  void _showTickerBottomSheet({
+    required String scannedTicker,
+    required Holding? matchedHolding,
+    required bool isOwned,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (bottomSheetContext) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    scannedTicker,
+                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isOwned ? const Color(0xFF10B981).withValues(alpha: 0.15) : Colors.grey.shade200,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      isOwned ? 'In Portfolio' : 'Watchlist / New',
+                      style: TextStyle(
+                        color: isOwned ? const Color(0xFF10B981) : Colors.black87,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (matchedHolding != null) ...[
+                Text('Shares Owned: ${matchedHolding.shares.toStringAsFixed(2)}'),
+                Text('Average Basis: \$${matchedHolding.avgCostBasis.toStringAsFixed(2)}'),
+                Text(
+                  'Unrealized Gain: \$${matchedHolding.totalUnrealizedGain.toStringAsFixed(2)}',
+                  style: TextStyle(
+                    color: matchedHolding.isGain ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ] else ...[
+                const Text('No existing lots detected in your portfolio for this asset.'),
+              ],
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(bottomSheetContext).pop();
+                    context.push('/tax-preview/$scannedTicker');
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('View Tax Impact Preview'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   @override
   void dispose() {
-    _cameraController?.stopImageStream();
+    WidgetsBinding.instance.removeObserver(this);
     _cameraController?.dispose();
     _textRecognizer.close();
     super.dispose();
@@ -168,161 +224,43 @@ class _SmartScannerViewState extends State<SmartScannerView> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_isCameraInitialized || _cameraController == null) {
+      return const Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     return Scaffold(
+      appBar: AppBar(
+        title: const Text('Scan Ticker'),
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+      ),
       backgroundColor: Colors.black,
       body: Stack(
+        fit: StackFit.expand,
         children: [
-          // 1. Live Camera Feed
-          if (_isCameraReady && _cameraController != null)
-            SizedBox.expand(child: CameraPreview(_cameraController!))
-          else
-            const Center(
-              child: CircularProgressIndicator(color: TickrColors.neonGreen),
+          CameraPreview(_cameraController!),
+          Center(
+            child: Container(
+              width: 260,
+              height: 140,
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0xFF10B981), width: 2.5),
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
-
-          // 2. Target Reticle Overlay
-          SafeArea(
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 20),
-                        onPressed: () => context.pop(),
-                      ),
-                      const Text(
-                        'Smart Camera Scanner',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 40),
-                    ],
-                  ),
-                ),
-                const Spacer(),
-                Container(
-                  width: 280,
-                  height: 180,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: TickrColors.neonGreen, width: 2),
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'Align ticker in frame\n(TV, web, statement)',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                        backgroundColor: Colors.black45,
-                      ),
-                    ),
-                  ),
-                ),
-                const Spacer(),
-
-                // 3. Bottom Overlay: Real-Time Results
-                if (_detectedTickers.isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.all(16),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Colors.black26,
-                          blurRadius: 10,
-                          offset: Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: TickrColors.primaryGreen,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                _detectedTickers.first,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              _matchedPosition != null
-                                  ? 'Owned Holding (${_matchedPosition!.shares.toStringAsFixed(1)} shares)'
-                                  : 'Market Asset',
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                            ),
-                            const Spacer(),
-                            if (_matchedPosition != null)
-                              Text(
-                                '${_matchedPosition!.isGain ? '+' : ''}\$${_matchedPosition!.totalReturn.toStringAsFixed(2)}',
-                                style: TextStyle(
-                                  color: _matchedPosition!.isGain
-                                      ? TickrColors.neonGreen
-                                      : TickrColors.brightRed,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () {
-                                  context.push(
-                                    '/portfolio/ticker/${_detectedTickers.first}',
-                                    extra: _matchedPosition,
-                                  );
-                                },
-                                child: const Text('View Chart & Insights'),
-                              ),
-                            ),
-                            if (_matchedPosition != null) ...[
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: ElevatedButton(
-                                  onPressed: () {
-                                    context.push(
-                                      '/portfolio/ticker/${_matchedPosition!.ticker}/tax-preview',
-                                      extra: _matchedPosition,
-                                    );
-                                  },
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: TickrColors.neonGreen,
-                                    foregroundColor: Colors.white,
-                                  ),
-                                  child: const Text('Sell Tax Impact'),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 20),
-              ],
+          ),
+          const Positioned(
+            bottom: 40,
+            left: 20,
+            right: 20,
+            child: Text(
+              'Align stock ticker symbol within the frame',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 14),
             ),
           ),
         ],

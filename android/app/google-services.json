@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "67087890145",
+    "project_id": "menaka-csen268",
+    "storage_bucket": "menaka-csen268.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:67087890145:android:2cc0b7b236bcd25d4b29a0",
+        "android_client_info": {
+          "package_name": "com.example.tickr_iq_final"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBwMYpOSobbmRe7UN0UkeIzlNMR5Pwzsa4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

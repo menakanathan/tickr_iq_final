@@ -21,6 +21,13 @@ class DismissAlert extends AlertsEvent {
   List<Object?> get props => [id];
 }
 
+class NewAlertReceived extends AlertsEvent {
+  final TaxAlert alert;
+  const NewAlertReceived(this.alert);
+  @override
+  List<Object?> get props => [alert];
+}
+
 // --- State ---
 class AlertsState extends Equatable {
   final List<TaxAlert> alerts;
@@ -85,6 +92,10 @@ class AlertsBloc extends Bloc<AlertsEvent, AlertsState> {
     on<MarkAllAlertsAsRead>((event, emit) {
       final updated = state.alerts.map((a) => a.copyWith(isUnread: false)).toList();
       emit(state.copyWith(alerts: updated));
+    });
+
+    on<NewAlertReceived>((event, emit) {
+      emit(state.copyWith(alerts: [event.alert, ...state.alerts]));
     });
 
     on<DismissAlert>((event, emit) {
