@@ -3,6 +3,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/theme/tickriq_colors.dart';
 import '../bloc/portfolio_bloc.dart';
@@ -34,6 +35,12 @@ class _PortfolioViewState extends State<PortfolioView> {
           builder: (context, state) {
             final isPositive = state.todayChange >= 0;
             final displayBalance = _touchedValue ?? state.totalBalance;
+
+            final formattedBalance = NumberFormat.currency(
+              locale: 'en_US',
+              symbol: '\$',
+              decimalDigits: 2,
+            ).format(displayBalance);
 
             return ListView(
               padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
@@ -73,7 +80,7 @@ class _PortfolioViewState extends State<PortfolioView> {
                 const SizedBox(height: 4),
                 // Balance Display
                 Text(
-                  '\$${displayBalance.toStringAsFixed(2)}',
+                  formattedBalance,
                   style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
