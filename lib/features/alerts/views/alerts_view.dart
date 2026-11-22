@@ -14,9 +14,26 @@ class AlertsView extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              context.read<AlertsBloc>().add(LoadDemoAlerts());
+            },
+            //icon: const Icon(Icons.auto_awesome, size: 16, color: Color(0xFF14532D)),
+            label: const Text(
+              'Demo',
+              style: TextStyle(
+                color: Color(0xFF14532D),
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-          onPressed: () => context.pop(),
+          //onPressed: () => context.pop(),
+          onPressed: () => context.go('/portfolio'), // Navigate to PortfolioView
         ),
         title: const Text('Alerts', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
         centerTitle: true,
@@ -41,7 +58,28 @@ class AlertsView extends StatelessWidget {
               ),
               const SizedBox(height: 4),
 
-              ...state.alerts.map((alert) => _buildAlertCard(alert)),
+             // ...state.alerts.map((alert) => _buildAlertCard(alert)),
+             ...state.alerts.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final alert = entry.value;
+
+                  return TweenAnimationBuilder<double>(
+                    key: ValueKey('${alert.id}_$index'),
+                    tween: Tween<double>(begin: 0.0, end: 1.0),
+                    duration: Duration(milliseconds: 350 + (index * 120).clamp(0, 480)),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, value, child) {
+                      return Opacity(
+                        opacity: value,
+                        child: Transform.translate(
+                          offset: Offset(0, 24 * (1 - value)),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: _buildAlertCard(alert),
+                  );
+                }),
 
               const SizedBox(height: 20),
 

@@ -49,6 +49,10 @@ dependencies:
   geolocator: ^14.1.2
   geocoding: ^5.0.1
   google_maps_flutter: ^2.10.0
+  ai_typing_indicator:
+    git:
+      url: https://github.com/menakanathan/ai_typing_indicator.git
+      ref: main
 dev_dependencies:
   flutter_test:
     sdk: flutter

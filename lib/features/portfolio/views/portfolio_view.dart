@@ -9,6 +9,7 @@ import '../../../core/theme/tickriq_colors.dart';
 import '../bloc/portfolio_bloc.dart';
 import '../bloc/portfolio_event.dart';
 import '../bloc/portfolio_state.dart';
+import '../widgets/daily_news_ai_summary_card.dart';
 
 class PortfolioView extends StatefulWidget {
   const PortfolioView({super.key});
@@ -35,13 +36,13 @@ class _PortfolioViewState extends State<PortfolioView> {
           builder: (context, state) {
             final isPositive = state.todayChange >= 0;
             final displayBalance = _touchedValue ?? state.totalBalance;
-
+            /*
             final formattedBalance = NumberFormat.currency(
               locale: 'en_US',
               symbol: '\$',
               decimalDigits: 2,
             ).format(displayBalance);
-
+            */
             return ListView(
               padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 12.0),
               children: [
@@ -78,10 +79,26 @@ class _PortfolioViewState extends State<PortfolioView> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                // Balance Display
-                Text(
-                  formattedBalance,
-                  style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
+                // Animated Balance Display
+                TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0, end: displayBalance),
+                  duration: const Duration(milliseconds: 900),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, animatedValue, child) {
+                    final formattedBalance = NumberFormat.currency(
+                      locale: 'en_US',
+                      symbol: '\$',
+                      decimalDigits: 2,
+                    ).format(animatedValue);
+
+                    return Text(
+                      formattedBalance,
+                      style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 4),
                 // Daily gain / loss indicator
@@ -104,7 +121,6 @@ class _PortfolioViewState extends State<PortfolioView> {
                   ],
                 ),
                 const SizedBox(height: 16),
-
                 // Interactive Portfolio Main Chart
                 SizedBox(
                   height: 180,
@@ -216,6 +232,14 @@ class _PortfolioViewState extends State<PortfolioView> {
                   ],
                 ),
                 const SizedBox(height: 10),
+
+                // AI Daily Market Briefing Card
+                //const DailyNewsAISummaryCard(),
+                const SizedBox(height: 16),
+                DailyNewsAiSummaryCard(
+                  portfolioTickers: state.positions.map((p) => p.ticker).toList(),
+                ), 
+                const SizedBox(height: 16),
 
                 // Holdings List with Navigation to Ticker Detail
                 ...state.positions.map((pos) {

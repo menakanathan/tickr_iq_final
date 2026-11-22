@@ -8,6 +8,7 @@ import '../../portfolio/models/holding_lot.dart';
 import '../services/stock_market_service.dart';
 import '../services/ticker_detection_service.dart';
 import '../widgets/ticker_detail_sheet.dart';
+import 'package:go_router/go_router.dart';
 
 class SmartScannerView extends StatefulWidget {
   const SmartScannerView({super.key});
@@ -114,10 +115,9 @@ class _SmartScannerViewState extends State<SmartScannerView> {
     );
   }
 
-  Future<void> _onTickerSelected(String ticker) async {
-    // 1. Pause video stream immediately to free camera buffers
+ Future<void> _onTickerSelected(String ticker) async {
     await _stopStream();
-    if(!mounted) return;
+    if (!mounted) return;
 
     showDialog(
       context: context,
@@ -128,16 +128,14 @@ class _SmartScannerViewState extends State<SmartScannerView> {
     final details = await _marketService.getStockDetails(ticker.toUpperCase().trim());
     if (!mounted) return;
     Navigator.of(context).pop();
-
-    // 2. Lookup existing holding in portfolio
+    
     if (!mounted) return;
     final portfolioState = context.read<PortfolioBloc>().state;
     final dynamic existingHolding = portfolioState.holdings
         .where((h) => h.ticker.toUpperCase() == details.symbol.toUpperCase())
         .firstOrNull;
 
-    // 3. Open bottom sheet
-    await showModalBottomSheet(
+    final added = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -148,7 +146,6 @@ class _SmartScannerViewState extends State<SmartScannerView> {
             ? (existingHolding.totalCost / existingHolding.totalShares) as double?
             : null,
         onAddToPortfolio: (stock) {
-          // Write lot to PortfolioBloc -> writes to Firestore & updates dashboard
           context.read<PortfolioBloc>().add(
                 AddHoldingLotRequested(
                   ticker: stock.symbol.toUpperCase(),
@@ -164,8 +161,17 @@ class _SmartScannerViewState extends State<SmartScannerView> {
       ),
     );
 
-    // 4. Resume camera stream if user dismissed sheet without adding/leaving
-    if (mounted) {
+    if (!mounted) return;
+
+    if (added == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${details.symbol} added to your portfolio!'),
+          backgroundColor: const Color(0xFF14532D),
+        ),
+      );
+      context.go('/portfolio');
+    } else {
       _startStream();
     }
   }

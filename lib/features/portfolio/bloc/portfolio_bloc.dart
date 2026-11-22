@@ -7,6 +7,38 @@ import 'portfolio_state.dart';
 
 class PortfolioBloc extends Bloc<PortfolioEvent, PortfolioState> {
   final PortfolioRepository repository;
+  String userId; // <-- Remove 'final' so it can update on login/logout
+  StreamSubscription<List<Holding>>? _holdingsSub;
+
+  PortfolioBloc({
+    required this.repository,
+    required this.userId,
+  }) : super(const PortfolioLoading()) {
+    on<PortfolioSubscriptionRequested>(_onSubscriptionRequested);
+    on<LoadPortfolioHoldings>(_onLoadPortfolioHoldings);
+    on<ChangeTimeframeInterval>(_onChangeTimeframeInterval);
+    on<HoldingsUpdated>(_onHoldingsUpdated);
+    on<AddHoldingLotRequested>(_onAddLotRequested);
+
+    // Switch Firestore stream whenever the authenticated user changes
+    on<SwitchPortfolioUser>((event, emit) async {
+      userId = event.userId;
+      emit(const PortfolioLoading());
+      await _holdingsSub?.cancel();
+      if (userId.isEmpty) {
+        emit(const PortfolioLoaded(holdings: []));
+        return;
+      }
+      add(const PortfolioSubscriptionRequested());
+    });
+
+    if (userId.isNotEmpty) {
+      add(const PortfolioSubscriptionRequested());
+    }
+  }
+/*
+class PortfolioBloc extends Bloc<PortfolioEvent, PortfolioState> {
+  final PortfolioRepository repository;
   final String userId;
   StreamSubscription<List<Holding>>? _holdingsSub;
 
@@ -22,7 +54,7 @@ class PortfolioBloc extends Bloc<PortfolioEvent, PortfolioState> {
 
     // Auto-subscribe to Firestore holdings updates
     add(const PortfolioSubscriptionRequested());
-  }
+  }*/
 
   Future<void> _onSubscriptionRequested(
     PortfolioSubscriptionRequested event,

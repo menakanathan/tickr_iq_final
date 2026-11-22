@@ -47,3 +47,11 @@ class AddHoldingLotRequested extends PortfolioEvent {
   @override
   List<Object?> get props => [ticker, lot];
 }
+
+class SwitchPortfolioUser extends PortfolioEvent {
+  final String userId;
+  const SwitchPortfolioUser(this.userId);
+
+  @override
+  List<Object?> get props => [userId];
+}
