@@ -1,14 +1,18 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class Holding {
+  final String id; // Auto-generated Firestore document ID
   final String ticker;
+  final String companyName;
   final double shares;
   final double avgBuyPrice;
   final double currentPrice;
   final DateTime purchaseDate;
 
   Holding({
+    required this.id,
     required this.ticker,
+    required this.companyName,
     required this.shares,
     required this.avgBuyPrice,
     required this.currentPrice,
@@ -27,10 +31,13 @@ class Holding {
   double get totalReturn =>
       totalCost > 0 ? (unrealizedGain / totalCost) * 100 : 0.0;
   bool get isGain => unrealizedGain >= 0;
+  bool get isLongTerm =>
+      DateTime.now().difference(purchaseDate).inDays > 365;
 
   Map<String, dynamic> toFirestore() {
     return {
-      'ticker': ticker,
+      'ticker': ticker.toUpperCase(),
+      'companyName': companyName,
       'shares': shares,
       'avgBuyPrice': avgBuyPrice,
       'currentPrice': currentPrice,
@@ -41,11 +48,14 @@ class Holding {
 
   factory Holding.fromFirestore(Map<String, dynamic> data, String id) {
     return Holding(
+      id: id,
       ticker: data['ticker'] as String? ?? id,
+      companyName: data['companyName'] as String? ?? '',
       shares: (data['shares'] as num?)?.toDouble() ?? 0.0,
       avgBuyPrice: (data['avgBuyPrice'] as num?)?.toDouble() ?? 0.0,
       currentPrice: (data['currentPrice'] as num?)?.toDouble() ?? 0.0,
-      purchaseDate: (data['purchaseDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      purchaseDate:
+          (data['purchaseDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
 

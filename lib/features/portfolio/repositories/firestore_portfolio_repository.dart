@@ -47,7 +47,8 @@ class FirestorePortfolioRepository implements PortfolioRepository {
 
   @override
   Future<Holding?> getHolding(String userId, String ticker) async {
-    final doc = await _holdingsCol(userId).doc(ticker).get();
+    final normalizedTicker = ticker.toUpperCase();
+    final doc = await _holdingsCol(userId).doc(normalizedTicker).get();
     if (!doc.exists || doc.data() == null) return null;
     final data = Map<String, dynamic>.from(doc.data() as Map);
     return Holding.fromFirestore(data, doc.id);
@@ -55,7 +56,8 @@ class FirestorePortfolioRepository implements PortfolioRepository {
 
   @override
   Future<void> saveHolding(String userId, Holding holding) async {
-    await _holdingsCol(userId).doc(holding.ticker).set(
+    final normalizedTicker = holding.ticker.toUpperCase();
+    await _holdingsCol(userId).doc(normalizedTicker).set(
       holding.toFirestore(),
       SetOptions(merge: true),
     );
@@ -63,7 +65,16 @@ class FirestorePortfolioRepository implements PortfolioRepository {
 
   @override
   Future<void> deleteHolding(String userId, String ticker) async {
-    await _holdingsCol(userId).doc(ticker).delete();
+    final normalizedTicker = ticker.toUpperCase();
+    final holdingRef = _holdingsCol(userId).doc(normalizedTicker);
+    final lotsSnapshot = await holdingRef.collection('lots').get();
+
+    final batch = _firestore.batch();
+    for (final lotDoc in lotsSnapshot.docs) {
+      batch.delete(lotDoc.reference);
+    }
+    batch.delete(holdingRef);
+    await batch.commit();
   }
 
   @override
@@ -85,8 +96,9 @@ class FirestorePortfolioRepository implements PortfolioRepository {
   @override
   Stream<List<HoldingLot>> streamHoldingLots(String userId, String ticker) {
     return _holdingsCol(userId)
-        .doc(ticker)
+        .doc(ticker.toUpperCase())
         .collection('lots')
+        .orderBy('purchaseDate', descending: false) // Oldest first (FIFO)
         .snapshots()
         .map((snapshot) {
       return snapshot.docs.map((doc) {
@@ -100,9 +112,11 @@ class FirestorePortfolioRepository implements PortfolioRepository {
     return addHoldingLot(userId, ticker, lot);
   }
 
-@override
-  Future<void> addHoldingLot(String userId, String ticker, HoldingLot lot) async {
-    final holdingRef = _holdingsCol(userId).doc(ticker);
+  @override
+  Future<void> addHoldingLot(
+      String userId, String ticker, HoldingLot lot) async {
+    final normalizedTicker = ticker.toUpperCase();
+    final holdingRef = _holdingsCol(userId).doc(normalizedTicker);
     final lotRef = holdingRef.collection('lots').doc();
 
     final dynamic dynamicLot = lot;
@@ -113,6 +127,13 @@ class FirestorePortfolioRepository implements PortfolioRepository {
         .toDouble();
     final double lotShares = (dynamicLot.shares ?? 0.0).toDouble();
 
+    String companyName = '';
+    try {
+      companyName = (dynamicLot.companyName as String?) ?? '';
+    } catch (_) {
+      companyName = '';
+    }
+
     await _firestore.runTransaction((transaction) async {
       // 1. ALL READS MUST COME FIRST:
       final holdingSnapshot = await transaction.get(holdingRef);
@@ -121,8 +142,10 @@ class FirestorePortfolioRepository implements PortfolioRepository {
       transaction.set(lotRef, lot.toFirestore());
 
       if (holdingSnapshot.exists && holdingSnapshot.data() != null) {
-        final rawData = Map<String, dynamic>.from(holdingSnapshot.data() as Map);
-        final currentHolding = Holding.fromFirestore(rawData, holdingSnapshot.id);
+        final rawData =
+            Map<String, dynamic>.from(holdingSnapshot.data() as Map);
+        final currentHolding =
+            Holding.fromFirestore(rawData, holdingSnapshot.id);
 
         final updatedShares = currentHolding.totalShares + lotShares;
         final updatedTotalCost =
@@ -132,9 +155,11 @@ class FirestorePortfolioRepository implements PortfolioRepository {
             updatedShares > 0 ? (updatedTotalCost / updatedShares) : 0.0;
 
         transaction.update(holdingRef, {
+          if (companyName.isNotEmpty) 'companyName': companyName,
           'shares': updatedShares,
           'avgBuyPrice': updatedAvgCost,
-          'currentPrice': lotPrice > 0 ? lotPrice : currentHolding.currentPrice,
+          'currentPrice':
+              lotPrice > 0 ? lotPrice : currentHolding.currentPrice,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       } else {
@@ -149,7 +174,9 @@ class FirestorePortfolioRepository implements PortfolioRepository {
         }
 
         final newHolding = Holding(
-          ticker: ticker,
+          id: normalizedTicker,
+          ticker: normalizedTicker,
+          companyName: companyName,
           shares: lotShares,
           avgBuyPrice: lotPrice,
           currentPrice: lotPrice,

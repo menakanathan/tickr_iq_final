@@ -68,7 +68,9 @@ class PortfolioSeeder {
       final currentPrice = await fetchLivePrice(ticker, estPrice);
 
       final holding = Holding(
+        id: ticker,
         ticker: ticker,
+        companyName: '',
         shares: shares,
         avgBuyPrice: buyPrice,
         currentPrice: currentPrice,
